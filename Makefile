@@ -1,9 +1,9 @@
 GO                 = go
 GOFMT              = gofmt
 
-# The modules tidy, lint and test cover. Examples that use rrule or multicast are modules, so the library's go.mod
-# lists no dependency.
-MODULES            = . $(patsubst %/go.mod,%,$(wildcard examples/*/go.mod))
+# The modules tidy, lint and test cover. Examples that use rrule or multicast, and the command, are modules, so the
+# library's go.mod lists no dependency.
+MODULES            = . $(patsubst %/go.mod,%,$(wildcard examples/*/go.mod)) cmd/alarm
 
 TINYGO             = tinygo
 TINYGO_TARGET     ?= pico
@@ -85,6 +85,11 @@ tinygo-build: ## Build each example with TinyGo for TINYGO_TARGET (pico), withou
 	done
 
 ## Helpers
+
+.PHONY: install
+install: ## Install the alarm command, from cmd/alarm
+	$(info $(M) installing alarm) @
+	$Q $(GO) install -C cmd/alarm .
 
 .PHONY: go-version
 go-version: ## Print go version used in this makefile

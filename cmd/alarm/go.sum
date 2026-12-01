@@ -1,0 +1,4 @@
+github.com/elojah/rrule v0.1.0 h1:2wOxkg6NlnXjsBR0u3PSFQOaN4lYVHIhxowdph9n1Uw=
+github.com/elojah/rrule v0.1.0/go.mod h1:kU08p77j+3UCUNiKInjFWRs8i5AvHYFO+bUTSscG5wA=
+github.com/spf13/pflag v1.0.10 h1:4EBh2KAYBwaONj6b2Ye1GiHfwjqyROoF4RwYO+vPwFk=
+github.com/spf13/pflag v1.0.10/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=

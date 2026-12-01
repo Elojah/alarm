@@ -16,6 +16,9 @@ package's. Go 1.26.1, no dependency. Behaviour is in godoc and the README, plans
   its types, `holder` and `puller` nothing from it: they are matched by their method.
 - `examples/07-gateway` and `08-adaptive` use rrule and multicast, so they are modules of their own (`replace ../..`),
   which keeps go.mod free of dependencies. `go test ./...` skips them, `make` covers them (`MODULES`), TinyGo included.
+- `cmd/alarm`, the command (pflag, rrule), is a module too, as `../multicast`'s `cmd/multicast`, whose `cli.go` and
+  `main.go` it follows. `make` covers it but for TinyGo: it runs commands and catches signals. Its tests are package
+  main, in `synctest` bubbles but `-e`'s, which run on passed times, as the Examples do.
 
 ## Commands
 

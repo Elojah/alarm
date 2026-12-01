@@ -102,6 +102,37 @@ Intel Core Ultra 5 226V, GOMAXPROCS 8 (`make bench`):
 Without a spin, Ring costs what a `time.Ticker` does, without its drift. A passed time costs Ring 75ns, 350ns with a
 Reset from `fn` at each, and Chan 650ns for the handoff to the reader, 240ns with `WithBuffer(64)`.
 
+## Command line
+
+The `alarm` command puts the library in a shell pipeline. `alarm ring` waits for each time of a schedule, then writes
+it to standard output, or runs a command with `-e`. `alarm list` writes a schedule's times without waiting, to check a
+rule. A schedule is `--every D`, at whole multiples of `D`. It can also be an RFC 5545 set, given line by line with
+`-r` or in a file with `-f`. Without either, `ring` reads times from its files or standard input, one per line: RFC
+3339, Unix seconds, or a duration from the start.
+
+```sh
+make install
+
+# Each whole minute, as cron, and every 10ms to the microsecond, to a consumer.
+alarm ring --every 1m -e 'curl -fsS https://example.test/ping'
+alarm ring -r 'FREQ=SECONDLY;X-FREQ=PT0.01S' --spin 1ms | consumer
+# At 5s and 10s from now, then on Christmas Eve.
+printf '5s\n10s\n2026-12-24T18:00:00+01:00\n' | alarm ring
+# The next three Mondays at 09:00, and a backup that skips the times it overran: kill -HUP re-reads backup.ics.
+alarm list -r 'DTSTART:20260105T090000Z' -r 'RRULE:FREQ=WEEKLY;BYDAY=MO' -n 3
+alarm ring -f backup.ics --coalesce 1s -e backup.sh
+```
+
+A command runs with the time as `$1` and `$ALARM_TIME`, in turn with the times, so `--max-delay` and `--coalesce`
+drop those an overrun passed. `--spin`, `--max-delay`, `--coalesce` and `--poll` are the options of the same names.
+`alarm COMMAND --help` lists a command's flags.
+
+The command exits with 1 once something failed, or 2 for a mistake on the command line. SIGUSR1 writes how many
+times fired and were dropped. SIGHUP reads `-f` again and Resets the alarm with it. SIGINT or SIGTERM, or SIGHUP
+without `-f`, stops it once the command it runs returns, and the process then dies of it. `cmd/alarm` is a module of
+its own, to keep pflag and rrule out of the library's go.mod. It builds against the working tree, so install it from
+a clone.
+
 ## Examples
 
 Run one with `go run ./examples/01-ring`.
@@ -127,6 +158,7 @@ Run one with `go run ./examples/01-ring`.
 make check    # lint, and tests with -race
 make bench    # cost of a time, and lateness on the real clock
 make tinygo   # examples run, and built for a Pico, with TinyGo
+make install  # the alarm command
 ```
 
 ## License
