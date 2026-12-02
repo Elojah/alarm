@@ -14,8 +14,10 @@ package's. Go 1.26.1, no dependency. Behaviour is in godoc and the README, plans
   times fire on the real clock. `assets/logo.svg`: the README's logo, an alarm clock whose face is a sequence.
 - `holder/`, `puller/` and `middleware/` hold ready-made ones, as `../multicast` does. `middleware` imports `alarm` for
   its types, `holder` and `puller` nothing from it: they are matched by their method.
-- `examples/07-gateway` and `08-adaptive` use rrule and multicast, so they are modules of their own (`replace ../..`),
-  which keeps go.mod free of dependencies. `go test ./...` skips them, `make` covers them (`MODULES`), TinyGo included.
+- `examples/07-gateway` and `08-adaptive` use rrule, multicast, modbus and mqtt, so they are modules of their own
+  (`replace ../..`), which keeps go.mod free of dependencies. `go test ./...` skips them, `make` covers them
+  (`MODULES`), TinyGo included. Their `fake.go` serves the device with a `modbus.Loopback`, and the cloud with an
+  `mqtt.Broker` over `net.Pipe`, so they need no socket, on a Pico neither.
 - `cmd/alarm`, the command (pflag, rrule), is a module too, as `../multicast`'s `cmd/multicast`, whose `cli.go` and
   `main.go` it follows. `make` covers it, and `make tinygo-test` its tests with TinyGo 0.45 or later, whose `os/exec`
   runs commands. Its tests are package main, in `synctest` bubbles but `-e`'s, which run on passed times, as the

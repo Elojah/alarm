@@ -3,20 +3,26 @@
 // to the other set's times after it, so that the next sample comes at the new rate. Both sets repeat from a whole
 // second, so that either rate picks up on the same grid.
 //
-// Each sample fans out with multicast to a local store, which saves every one, a transaction per 10, and to the cloud,
-// which gets each start and stop. Device, LocalStore and Cloud stand for a vibration sensor, a database and an HTTP
-// client, which fake.go fakes in process. It is a module of its own, to keep rrule and multicast out of the library's
-// go.mod: `go run -C examples/08-adaptive .`.
+// The sensor is read over Modbus. Each sample fans out with multicast to a local store, which saves every one, a
+// transaction per 10, and to the cloud, which gets each start and stop over MQTT, retained, so that a dashboard
+// subscribing later gets the pump's state at once.
+//
+// fake.go simulates the sensor, a modbus.Handler behind a modbus.Loopback, and the cloud, an mqtt.Broker over
+// net.Pipe, in process, and fakes the LocalStore, a database. It is a module of its own, to keep rrule, multicast,
+// modbus and mqtt out of the library's go.mod: `go run -C examples/08-adaptive .`.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"time"
 
+	"github.com/elojah/modbus"
+	"github.com/elojah/mqtt"
 	"github.com/elojah/multicast"
 	"github.com/elojah/multicast/filter"
 	"github.com/elojah/multicast/holder"
@@ -49,6 +55,15 @@ const (
 	localWindow = time.Second
 	// shutdownTimeout bounds how long the subscribers take with what they hold once the samples end.
 	shutdownTimeout = 5 * time.Second
+
+	// The sensor's unit identifier, and its input register holding the vibration's velocity, in tenths of mm/s.
+	unit             = 1
+	velocityRegister = 0
+	// readTimeout bounds a read of the sensor, under the shorter period, so that a sensor gone quiet skips a sample
+	// rather than delays the next.
+	readTimeout = 5 * time.Millisecond
+	// topic is where the gateway publishes the pump's state to the cloud.
+	topic = "pump/state"
 )
 
 // Device is the vibration sensor. Read returns the vibration's velocity, RMS in mm/s, within a timeout of its own, so
@@ -62,16 +77,16 @@ type LocalStore interface {
 	Save(ctx context.Context, samples []sample) error
 }
 
-// Cloud is an API that takes the pump's starts and stops, such as over HTTPS.
+// Cloud takes the pump's starts and stops.
 type Cloud interface {
 	Send(ctx context.Context, s sample) error
 }
 
 // sample is the pump's vibration at a time of a schedule, and whether it runs.
 type sample struct {
-	At       time.Time
-	Velocity float64
-	Running  bool
+	At       time.Time `json:"at"`
+	Velocity float64   `json:"velocity"`
+	Running  bool      `json:"running"`
 }
 
 func (s sample) String() string {
@@ -100,14 +115,20 @@ func main() {
 		log.Fatal(err)
 	}
 
-	device, local, cloud := &sensor{}, &disk{}, &api{}
-	gw := gateway{device: device, local: local, cloud: cloud}
+	// A gateway would reach its sensor over RTU or TCP, and its broker with mqtt.Dial.
+	sensor := modbus.NewClient(modbus.NewLoopback(&accelerometer{}, modbus.WithTimeout(readTimeout)))
+	remote := newCloud()
+	local, uplink := &disk{}, &mqttCloud{dial: remote.dial}
+	gw := gateway{device: modbusDevice{client: sensor}, local: local, cloud: uplink}
 	now := time.Now()
 	if err := gw.run(context.Background(), idle, running, now, now.Add(window)); err != nil {
 		log.Fatal(err)
 	}
+	if err := errors.Join(sensor.Close(), uplink.Close()); err != nil {
+		log.Fatal(err)
+	}
 
-	for _, line := range slices.Concat(local.lines, cloud.lines) {
+	for _, line := range slices.Concat(local.lines, remote.close(uplink.sent)) {
 		fmt.Println(line)
 	}
 }
@@ -190,6 +211,64 @@ func (gw gateway) subscribeCloud(ctx context.Context, g *multicast.Group[sample]
 		subscriber.WithFilter(filter.Changed(func(prev, next sample) bool { return prev.Running != next.Running })),
 		subscriber.WithMiddleware(retry),
 	)
+
+	return err
+}
+
+// modbusDevice is a Device over Modbus: its input register velocityRegister holds the vibration's velocity, in tenths
+// of mm/s. Its client's transport times out on its own.
+type modbusDevice struct {
+	client *modbus.Client
+}
+
+func (d modbusDevice) Read(ctx context.Context) (float64, error) {
+	registers, err := d.client.ReadRegisters(ctx, unit, modbus.InputRegisters, velocityRegister, 1)
+	if err != nil {
+		return 0, err
+	}
+
+	return float64(registers[0]) / 10, nil
+}
+
+// mqttCloud is a Cloud over MQTT: it publishes each sample as a JSON message on topic, retained, at QoS 1, so that
+// Send returns once the broker has it. It connects on the first Send, and again on the next after a failure. Only the
+// cloud's subscriber calls Send, so it needs no lock.
+type mqttCloud struct {
+	dial func(ctx context.Context) (*mqtt.Conn, error)
+	conn *mqtt.Conn
+	// sent counts the samples the broker acknowledged.
+	sent int
+}
+
+func (c *mqttCloud) Send(ctx context.Context, s sample) error {
+	payload, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	if c.conn == nil {
+		conn, err := c.dial(ctx)
+		if err != nil {
+			return err
+		}
+		c.conn = conn
+	}
+	m := mqtt.Message{Topic: topic, Payload: payload, QoS: mqtt.AtLeastOnce, Retain: true}
+	if err := c.conn.Publish(ctx, m); err != nil {
+		// The connection may be gone: the next Send connects again.
+		return errors.Join(err, c.Close())
+	}
+	c.sent++
+
+	return nil
+}
+
+// Close disconnects from the broker, if connected.
+func (c *mqttCloud) Close() error {
+	if c.conn == nil {
+		return nil
+	}
+	err := c.conn.Close()
+	c.conn = nil
 
 	return err
 }

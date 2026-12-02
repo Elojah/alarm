@@ -1,3 +1,7 @@
+github.com/elojah/modbus v1.0.0 h1:PYnc4gY+orvMUvel8D/S8tdqFLTQRYstbcGsjk6uWps=
+github.com/elojah/modbus v1.0.0/go.mod h1:z4OewTIRHFWl2L82CkStJ+lIxYUW9L2tWL8XjgPAy3I=
+github.com/elojah/mqtt v1.0.0 h1:hmXGsNGuG2t8hxFoPLUVefKrWayDk1W+3wj/NHVYKKQ=
+github.com/elojah/mqtt v1.0.0/go.mod h1:NidEnszZeeHErmZFBO5gGVLDl4FCrYhbu4AsBCFoYZI=
 github.com/elojah/multicast v0.1.1-0.20261021154555-8753b2c0c502 h1:vTrXIAJcb2flIaQuU5G/AgR60zAd8wcdOy/oFavGl6Q=
 github.com/elojah/multicast v0.1.1-0.20261021154555-8753b2c0c502/go.mod h1:IajkKADIsT90zIi9PgR23wX5hXEd6H7dnpTn+1RIAmw=
 github.com/elojah/rrule v0.1.0 h1:2wOxkg6NlnXjsBR0u3PSFQOaN4lYVHIhxowdph9n1Uw=

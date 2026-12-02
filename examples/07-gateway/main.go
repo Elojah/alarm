@@ -1,19 +1,20 @@
-// A gateway polls a temperature probe every 10ms, by an rrule set whose X-FREQ is PT0.01S, and fans each reading out
-// to a local store and a cloud API with multicast.
+// A gateway polls a temperature probe over Modbus every 10ms, by an rrule set whose X-FREQ is PT0.01S, and fans each
+// reading out with multicast to a local store and to the cloud, over MQTT.
 //
 // fn runs in Ring's goroutine, and only reads the probe and publishes: both subscribers are buffered and never waited
 // for, so that neither a slow disk nor a slow network delays a poll. The local store saves every reading, a
 // transaction per 10. The cloud gets a reading once it has moved by half a degree, or a minute after the last however
-// steady, in a request every 10s, retried with backoff while the API is down. Once the polls end, Shutdown hands both
-// what they hold.
+// steady, in a message every 10s, retried with backoff while the broker is unavailable. Once the polls end, Shutdown
+// hands both what they hold.
 //
-// Device, LocalStore and Cloud stand for a Modbus client, a database and an HTTP client, which fake.go fakes in
-// process. It is a module of its own, to keep rrule and multicast out of the library's go.mod:
-// `go run -C examples/07-gateway .`.
+// fake.go simulates the probe, a modbus.Handler behind a modbus.Loopback, and the cloud, an mqtt.Broker over
+// net.Pipe, in process, and fakes the LocalStore, a database. It is a module of its own, to keep rrule, multicast,
+// modbus and mqtt out of the library's go.mod: `go run -C examples/07-gateway .`.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -21,6 +22,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/elojah/modbus"
+	"github.com/elojah/mqtt"
 	"github.com/elojah/multicast"
 	"github.com/elojah/multicast/filter"
 	"github.com/elojah/multicast/holder"
@@ -53,10 +56,19 @@ const (
 	cloudBatch  = 100
 	// shutdownTimeout bounds how long the subscribers take with what they hold once the polls end.
 	shutdownTimeout = 5 * time.Second
+
+	// The probe's unit identifier, and its input register holding the temperature.
+	unit                = 1
+	temperatureRegister = 0
+	// readTimeout bounds a read of the probe, under the period, so that a probe gone quiet skips a poll rather than
+	// delays the next.
+	readTimeout = 5 * time.Millisecond
+	// topic is where the gateway publishes its readings to the cloud.
+	topic = "gateway/temperature"
 )
 
-// Device is the probe, such as a Modbus client. Read returns within a timeout of its own, so that a probe gone quiet
-// skips polls rather than delays them.
+// Device is the probe. Read returns within a timeout of its own, so that a probe gone quiet skips polls rather than
+// delays them.
 type Device interface {
 	Read(ctx context.Context) (tenths, error)
 }
@@ -66,7 +78,7 @@ type LocalStore interface {
 	Save(ctx context.Context, readings []reading) error
 }
 
-// Cloud is an API that takes readings, such as over HTTPS.
+// Cloud takes readings, a batch at a time.
 type Cloud interface {
 	Send(ctx context.Context, readings []reading) error
 }
@@ -80,8 +92,8 @@ func (t tenths) String() string {
 
 // reading is a temperature at a time of the schedule.
 type reading struct {
-	At          time.Time
-	Temperature tenths
+	At          time.Time `json:"at"`
+	Temperature tenths    `json:"tenths"`
 }
 
 // gateway polls its device, and fans each reading out to its local store and the cloud.
@@ -98,14 +110,20 @@ func main() {
 	}
 	every := set.RRules[0].XFreq
 
-	device, local, cloud := &probe{}, &disk{}, &api{}
-	gw := gateway{device: device, local: local, cloud: cloud}
+	// A gateway would reach its probe over RTU or TCP, and its broker with mqtt.Dial.
+	probe := modbus.NewClient(modbus.NewLoopback(&thermometer{}, modbus.WithTimeout(readTimeout)))
+	remote := newCloud()
+	local, uplink := &disk{}, &mqttCloud{dial: remote.dial}
+	gw := gateway{device: modbusDevice{client: probe}, local: local, cloud: uplink}
 	now := time.Now()
 	if err := gw.run(context.Background(), set.Between(now, now.Add(polls*every)), every); err != nil {
 		log.Fatal(err)
 	}
+	if err := errors.Join(probe.Close(), uplink.Close()); err != nil {
+		log.Fatal(err)
+	}
 
-	for _, line := range slices.Concat(local.lines, cloud.lines) {
+	for _, line := range slices.Concat(local.lines, remote.close(uplink.sent)) {
 		fmt.Println(line)
 	}
 }
@@ -187,6 +205,63 @@ func (gw gateway) subscribeCloud(ctx context.Context, g *multicast.Group[reading
 		subscriber.WithHolder(holder.NewBatch[reading](cloudWindow, cloudBatch)),
 		subscriber.WithBatchHandler(send, retry),
 	)
+
+	return err
+}
+
+// modbusDevice is a Device over Modbus: its input register temperatureRegister holds the temperature, in tenths of a
+// degree, signed. Its client's transport times out on its own.
+type modbusDevice struct {
+	client *modbus.Client
+}
+
+func (d modbusDevice) Read(ctx context.Context) (tenths, error) {
+	registers, err := d.client.ReadRegisters(ctx, unit, modbus.InputRegisters, temperatureRegister, 1)
+	if err != nil {
+		return 0, err
+	}
+
+	return tenths(int16(registers[0])), nil //nolint:gosec // A register holds a signed value as its bits.
+}
+
+// mqttCloud is a Cloud over MQTT: it publishes each batch as a JSON message on topic, at QoS 1, so that Send returns
+// once the broker has it. It connects on the first Send, and again on the next after a failure. Only the cloud's
+// subscriber calls Send, so it needs no lock.
+type mqttCloud struct {
+	dial func(ctx context.Context) (*mqtt.Conn, error)
+	conn *mqtt.Conn
+	// sent counts the batches the broker acknowledged.
+	sent int
+}
+
+func (c *mqttCloud) Send(ctx context.Context, readings []reading) error {
+	payload, err := json.Marshal(readings)
+	if err != nil {
+		return err
+	}
+	if c.conn == nil {
+		conn, err := c.dial(ctx)
+		if err != nil {
+			return err
+		}
+		c.conn = conn
+	}
+	if err := c.conn.Publish(ctx, mqtt.Message{Topic: topic, Payload: payload, QoS: mqtt.AtLeastOnce}); err != nil {
+		// The connection may be gone: the next Send connects again.
+		return errors.Join(err, c.Close())
+	}
+	c.sent++
+
+	return nil
+}
+
+// Close disconnects from the broker, if connected.
+func (c *mqttCloud) Close() error {
+	if c.conn == nil {
+		return nil
+	}
+	err := c.conn.Close()
+	c.conn = nil
 
 	return err
 }
