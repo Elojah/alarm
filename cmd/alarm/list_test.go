@@ -62,7 +62,7 @@ func TestList_File(t *testing.T) {
 	}{
 		{"Valid", valid, exitOK, "2026-01-05T09:00:00Z\n2026-01-06T09:00:00Z\n", ""},
 		{"Invalid", invalid, exitFailure, "", "alarm list: " + invalid + ": rrule:"},
-		{"Missing", dir + "/missing.ics", exitFailure, "", "alarm list: open " + dir + "/missing.ics: no such file or directory\n"},
+		{"Missing", dir + "/missing.ics", exitFailure, "", "alarm list: " + openError(t, dir+"/missing.ics") + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

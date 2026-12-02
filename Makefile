@@ -7,6 +7,8 @@ MODULES            = . $(patsubst %/go.mod,%,$(wildcard examples/*/go.mod)) cmd/
 
 TINYGO             = tinygo
 TINYGO_TARGET     ?= pico
+# The library's packages tinygo-test covers. It covers the command's too, from cmd/alarm.
+TINYGO_PACKAGES    = . ./holder ./middleware ./puller
 EXAMPLES           = $(patsubst %/,%,$(wildcard examples/*/))
 # Prints an example's // Output: block.
 EXAMPLE_OUTPUT     = awk '/\/\/ Output:/ { f = 1; next } f && /^}/ { f = 0 } f { sub(/^\t\/\/ ?/, ""); print }'
@@ -56,10 +58,16 @@ bench: ## Run the benchmarks: the cost of a time, and how late times fire
 	$Q $(GO) test -run '^$$' -bench . -benchmem ./...
 
 # TinyGo
-# testing/synctest does not link with TinyGo, and tinygo test runs no Example: the examples are run and diffed instead,
-# each from its own directory, so that a module's go.mod applies.
+# tinygo test runs no Example: the examples are run and diffed instead, each from its own directory, so that a module's
+# go.mod applies. The command's tests need TinyGo 0.45 or later, whose os/exec runs commands.
 .PHONY: tinygo
-tinygo: tinygo-run tinygo-build ## Run tinygo-run and tinygo-build
+tinygo: tinygo-test tinygo-run tinygo-build ## Run tinygo-test, tinygo-run and tinygo-build
+
+.PHONY: tinygo-test
+tinygo-test: ## Run the library's and the command's tests with TinyGo
+	$(info $(M) running tinygo test) @
+	$Q $(TINYGO) test $(TINYGO_PACKAGES)
+	$Q cd cmd/alarm && $(TINYGO) test .
 
 .PHONY: tinygo-run
 tinygo-run: ## Run each example with TinyGo, and diff what it prints with its Example's output

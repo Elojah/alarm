@@ -17,8 +17,9 @@ package's. Go 1.26.1, no dependency. Behaviour is in godoc and the README, plans
 - `examples/07-gateway` and `08-adaptive` use rrule and multicast, so they are modules of their own (`replace ../..`),
   which keeps go.mod free of dependencies. `go test ./...` skips them, `make` covers them (`MODULES`), TinyGo included.
 - `cmd/alarm`, the command (pflag, rrule), is a module too, as `../multicast`'s `cmd/multicast`, whose `cli.go` and
-  `main.go` it follows. `make` covers it but for TinyGo: it runs commands and catches signals. Its tests are package
-  main, in `synctest` bubbles but `-e`'s, which run on passed times, as the Examples do.
+  `main.go` it follows. `make` covers it, and `make tinygo-test` its tests with TinyGo 0.45 or later, whose `os/exec`
+  runs commands. Its tests are package main, in `synctest` bubbles but `-e`'s, which run on passed times, as the
+  Examples do.
 
 ## Commands
 
@@ -26,7 +27,7 @@ package's. Go 1.26.1, no dependency. Behaviour is in godoc and the README, plans
 go test -race ./...     # always -race
 make check              # golangci-lint + tests (-shuffle=on -cpu 1,4)
 make bench              # BenchmarkRing_Late takes a few seconds: it waits on the real clock
-make tinygo             # tinygo-run (examples, output checked), tinygo-build (Pico)
+make tinygo             # tinygo-test (library and command), tinygo-run (examples, output checked), tinygo-build (Pico)
 ```
 
 Lint (`.golangci.yml`, rrule's) is `default: all` minus a disable list, tests included. Mind `nlreturn`,
@@ -62,9 +63,9 @@ golangci-lint in `./bin`.
   on `closed`, so a reader that stops and Closes frees it.
 - A sleep on the timer is at most `config.poll`, a minute unless `WithPoll` sets it, so that a wall clock step or a
   suspend shows within it. It is never 0: `WithPoll`'s d <= 0 becomes `math.MaxInt64`.
-- Ring needs no goroutine and no `iter.Pull`, so that TinyGo builds it. Chan's goroutine is the only one. It reads ahead
-  by ranging on while holding times, and fires those held once the sequence ends. Its channel holds `WithBuffer`'s n,
-  which stay readable once Ring returns.
+- Ring needs no goroutine and no `iter.Pull`, which TinyGo runs as a goroutine. Chan's goroutine is the only one. It
+  reads ahead by ranging on while holding times, and fires those held once the sequence ends. Its channel holds
+  `WithBuffer`'s n, which stay readable once Ring returns.
 - Ring asks the puller only when the time it waits for is not due and the holder sleeps (sleep > 0): a read keeps Ring
   from that time, so none happens while it is due or a spin runs. Times held fire in the order read.
 - `WithCoalesce` reads the next time, without asking the puller, before firing one passed by more than d, and drops the
@@ -90,7 +91,9 @@ golangci-lint in `./bin`.
 - Timing tests run in a `synctest` bubble, but `holder.Spin`'s: the bubble's clock only moves once every goroutine is
   blocked, so a spin never ends in it. `TestHolderSpin` checks on the real clock only what scheduling cannot break: no
   time fires early, and ctx stops a spin.
-- `testing/synctest` does not link with TinyGo, so `make tinygo` runs and builds the examples only.
+- `make tinygo-test` runs the tests with TinyGo, `synctest` bubbles included. TinyGo has no `runtime.PanicNilError`,
+  and recovers a `panic(nil)` as nil, so `TestRecover_PanicNil` is `//go:build !tinygo`. It words a missing file
+  differently, so the command's tests take that error from `os.Open` (`openError`).
 - Each example under `examples/` has an `Example()` with `// Output:`, which must not depend on scheduling: it prints
   the times fired, not when. `tinygo-run` diffs `tinygo run`'s output with it. A subscriber's goroutine prints nothing
   while Ring runs: the fakes keep lines, printed once Shutdown returns. Go runs an Example once whatever `-count`, so

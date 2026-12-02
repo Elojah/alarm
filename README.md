@@ -157,7 +157,7 @@ Run one with `go run ./examples/01-ring`.
 ```sh
 make check    # lint, and tests with -race
 make bench    # cost of a time, and lateness on the real clock
-make tinygo   # examples run, and built for a Pico, with TinyGo
+make tinygo   # with TinyGo: the tests, and the examples run and built for a Pico
 make install  # the alarm command
 ```
 

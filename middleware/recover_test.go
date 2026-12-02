@@ -2,14 +2,14 @@ package middleware_test
 
 import (
 	"context"
-	"runtime"
 	"testing"
 	"time"
 
 	"github.com/elojah/alarm/middleware"
 )
 
-// A panic is recovered and reported with ctx, the time and the value, even a panic(nil), and no panic reports none.
+// A panic is recovered and reported with ctx, the time and the value, and no panic reports none. A panic(nil) is
+// TestRecover_PanicNil's.
 func TestRecover(t *testing.T) {
 	t.Parallel()
 
@@ -21,11 +21,6 @@ func TestRecover(t *testing.T) {
 	}{
 		{"None", func() {}, nil},
 		{"Value", func() { panic("boom") }, func(v any) bool { return v == "boom" }},
-		{"Nil", func() { panic(nil) }, func(v any) bool {
-			_, ok := v.(*runtime.PanicNilError)
-
-			return ok
-		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

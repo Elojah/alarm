@@ -138,12 +138,12 @@ func TestRing_Invalid(t *testing.T) {
 func TestRing_Files(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	first, second, missing := filepath.Join(dir, "first"), filepath.Join(dir, "second"), filepath.Join(dir, "missing")
 	writeFile(t, first, "2000-01-01T00:00:00Z\n")
 	writeFile(t, second, "946684802\n")
-	code, stdout, stderr := runWith(t, strings.NewReader("946684801\n"), "ring", "-u", first, filepath.Join(dir, "missing"), "-", second)
+	code, stdout, stderr := runWith(t, strings.NewReader("946684801\n"), "ring", "-u", first, missing, "-", second)
 	want := "2000-01-01T00:00:00Z\n2000-01-01T00:00:01Z\n2000-01-01T00:00:02Z\n"
-	if code != exitFailure || stdout != want || !strings.Contains(stderr, "missing: no such file or directory") {
+	if code != exitFailure || stdout != want || !strings.Contains(stderr, openError(t, missing)) {
 		t.Errorf("got %d, stdout %q, stderr %q, want %d and %q", code, stdout, stderr, exitFailure, want)
 	}
 }
